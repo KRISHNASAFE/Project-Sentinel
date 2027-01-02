@@ -30,6 +30,193 @@ def mock_components():
     return pipeline, vector_store, embedding_client, ollama_client
 
 
+def test_ingest_directory_synchronizes_documents(
+    mock_components,
+    monkeypatch,
+    tmp_path,
+):
+    pipeline, vector_store, embedding_client, ollama_client = mock_components
+
+    (tmp_path / "security.md").write_text(
+        "Security content",
+        encoding="utf-8",
+    )
+    (tmp_path / "k8s.md").write_text(
+        "Kubernetes content",
+        encoding="utf-8",
+    )
+
+    chunks = [
+        DocumentChunk("Python security", "security.md", 0),
+        DocumentChunk("Kubernetes security", "k8s.md", 0),
+    ]
+
+    monkeypatch.setattr(
+        "rag_pipeline.load_documents",
+        lambda directory, **kwargs: chunks,
+    )
+
+    vector_store.list_sources.return_value = []
+
+    embedding_client.embed.side_effect = [
+        [0.1, 0.2],
+        [0.3, 0.4],
+    ]
+
+    count = pipeline.ingest_directory(tmp_path)
+
+    assert count == 2
+    assert embedding_client.embed.call_count == 2
+
+    assert vector_store.sync_document.call_count == 2
+
+    calls = {
+        call.args[0]: call.args[1:]
+        for call in vector_store.sync_document.call_args_list
+    }
+
+    assert calls["security.md"] == (
+        [chunks[0]],
+        [[0.1, 0.2]],
+    )
+
+    assert calls["k8s.md"] == (
+        [chunks[1]],
+        [[0.3, 0.4]],
+    )
+
+    vector_store.add_chunks.assert_not_called()
+
+
+def test_ingest_empty_directory_does_not_call_embeddings(
+    mock_components,
+    monkeypatch,
+    tmp_path,
+):
+    pipeline, vector_store, embedding_client, ollama_client = mock_components
+
+    monkeypatch.setattr(
+        "rag_pipeline.load_documents",
+        lambda directory, **kwargs: [],
+    )
+
+    vector_store.list_sources.return_value = []
+
+    assert pipeline.ingest_directory(tmp_path) == 0
+
+    embedding_client.embed.assert_not_called()
+    vector_store.sync_document.assert_not_called()
+
+
+def test_ingest_directory_removes_deleted_documents(
+    mock_components,
+    monkeypatch,
+    tmp_path,
+):
+    pipeline, vector_store, embedding_client, ollama_client = mock_components
+
+    (tmp_path / "security.md").write_text(
+        "Security content",
+        encoding="utf-8",
+    )
+
+    chunks = [
+        DocumentChunk("Python security", "security.md", 0),
+    ]
+
+    monkeypatch.setattr(
+        "rag_pipeline.load_documents",
+        lambda directory, **kwargs: chunks,
+    )
+
+    vector_store.list_sources.return_value = [
+        "security.md",
+        "deleted.md",
+    ]
+
+    embedding_client.embed.return_value = [0.1, 0.2]
+
+    pipeline.ingest_directory(tmp_path)
+
+    calls = vector_store.sync_document.call_args_list
+
+    assert calls[0].args == (
+        "security.md",
+        chunks,
+        [[0.1, 0.2]],
+    )
+
+    assert calls[1].args == (
+        "deleted.md",
+        [],
+        [],
+    )
+
+
+def test_ingest_directory_clears_empty_documents(
+    mock_components,
+    monkeypatch,
+    tmp_path,
+):
+    pipeline, vector_store, embedding_client, ollama_client = mock_components
+
+    (tmp_path / "empty.md").write_text(
+        "",
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(
+        "rag_pipeline.load_documents",
+        lambda directory, **kwargs: [],
+    )
+
+    vector_store.list_sources.return_value = ["empty.md"]
+
+    assert pipeline.ingest_directory(tmp_path) == 0
+
+    vector_store.sync_document.assert_called_once_with(
+        "empty.md",
+        [],
+        [],
+    )
+
+    embedding_client.embed.assert_not_called()
+
+
+def test_ingest_embedding_failure_does_not_modify_database(
+    mock_components,
+    monkeypatch,
+    tmp_path,
+):
+    pipeline, vector_store, embedding_client, ollama_client = mock_components
+
+    (tmp_path / "security.md").write_text(
+        "Security content",
+        encoding="utf-8",
+    )
+
+    chunks = [
+        DocumentChunk("First chunk", "security.md", 0),
+        DocumentChunk("Second chunk", "security.md", 1),
+    ]
+
+    monkeypatch.setattr(
+        "rag_pipeline.load_documents",
+        lambda directory, **kwargs: chunks,
+    )
+
+    embedding_client.embed.side_effect = RuntimeError(
+        "Embedding service unavailable"
+    )
+
+    with pytest.raises(RuntimeError, match="Embedding service unavailable"):
+        pipeline.ingest_directory(tmp_path)
+
+    vector_store.sync_document.assert_not_called()
+    vector_store.list_sources.assert_not_called()
+
+
+'''
 def test_ingest_directory_stores_embeddings(
     mock_components,
     monkeypatch,
@@ -77,7 +264,70 @@ def test_ingest_empty_directory_does_not_call_embeddings(
 
     embedding_client.embed.assert_not_called()
     vector_store.add_chunks.assert_not_called()
+'''
 
+def test_ingest_directory_stores_embeddings(
+    mock_components,
+    monkeypatch,
+    tmp_path,
+):
+    pipeline, vector_store, embedding_client, ollama_client = mock_components
+
+    (tmp_path / "security.md").write_text(
+        "Security content",
+        encoding="utf-8",
+    )
+    (tmp_path / "k8s.md").write_text(
+        "Kubernetes content",
+        encoding="utf-8",
+    )
+
+    chunks = [
+        DocumentChunk("Python security", "security.md", 0),
+        DocumentChunk("Kubernetes security", "k8s.md", 0),
+    ]
+
+    monkeypatch.setattr(
+        "rag_pipeline.load_documents",
+        lambda directory, **kwargs: chunks,
+    )
+
+    vector_store.list_sources.return_value = []
+
+    embedding_client.embed.side_effect = [
+        [0.1, 0.2],
+        [0.3, 0.4],
+    ]
+
+    count = pipeline.ingest_directory(tmp_path)
+
+    assert count == 2
+    assert embedding_client.embed.call_count == 2
+
+    assert vector_store.sync_document.call_count == 2
+
+    vector_store.add_chunks.assert_not_called()
+
+
+def test_ingest_empty_directory_does_not_call_embeddings(
+    mock_components,
+    monkeypatch,
+    tmp_path,
+):
+    pipeline, vector_store, embedding_client, ollama_client = mock_components
+
+    monkeypatch.setattr(
+        "rag_pipeline.load_documents",
+        lambda directory, **kwargs: [],
+    )
+
+    vector_store.list_sources.return_value = []
+
+    assert pipeline.ingest_directory(tmp_path) == 0
+
+    embedding_client.embed.assert_not_called()
+    vector_store.sync_document.assert_not_called()
+    vector_store.add_chunks.assert_not_called()
 
 def test_retrieve_returns_relevant_chunks(mock_components):
     pipeline, vector_store, embedding_client, ollama_client = mock_components

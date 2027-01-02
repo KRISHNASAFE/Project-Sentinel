@@ -379,6 +379,16 @@ class VectorStore:
             ),
         )[:top_k]
 
+    def list_sources(self) -> list[str]:
+        """Return all distinct document sources in the vector store."""
+
+        rows = self.connection.execute(
+                "SELECT DISTINCT source FROM chunks ORDER BY source"
+            ).fetchall()
+
+        return [row[0] for row in rows]
+
+
     def close(self) -> None:
         """Close the database connection."""
 

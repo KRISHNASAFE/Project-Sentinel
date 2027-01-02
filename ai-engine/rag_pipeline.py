@@ -1,7 +1,7 @@
 
 from pathlib import Path
 
-from document_loader import load_documents
+from document_loader import load_documents, SUPPORTED_EXTENSIONS
 from embedding_client import EmbeddingClient
 from ollama_client import OllamaClient
 from vector_store import VectorStore, RetrievedChunk
@@ -30,23 +30,79 @@ class RAGPipeline:
         self,
         directory: str | Path,
     ) -> int:
-        """Load documents, generate embeddings, and store chunks."""
+        """
+        Synchronize the vector store with the knowledge directory.
 
+        Existing documents are replaced, empty documents are cleared,
+        and documents removed from the directory are deleted.
+        """
+
+        root = Path(directory).resolve()
+
+        # Validate and load the knowledge directory.
         chunks = load_documents(
-            directory,
+            root,
             chunk_size=500,
             overlap=75,
         )
 
-        if not chunks:
-            return 0
+        # Discover every supported file, including empty documents.
+        current_sources = set()
 
-        embeddings = [
-            self.embedding_client.embed(chunk.text)
-            for chunk in chunks
-        ]
+        for path in root.rglob("*"):
+            if not path.is_file():
+                continue
 
-        self.vector_store.add_chunks(chunks, embeddings)
+            if path.suffix.lower() not in SUPPORTED_EXTENSIONS:
+                continue
+
+            resolved_path = path.resolve()
+
+            if not resolved_path.is_relative_to(root):
+                raise ValueError(
+                    "Document path escapes knowledge directory."
+                )
+
+            source = resolved_path.relative_to(root).as_posix()
+            current_sources.add(source)
+
+        # Group chunks by their document source.
+        chunks_by_source = {
+            source: []
+            for source in current_sources
+        }
+
+        for chunk in chunks:
+            chunks_by_source[chunk.source].append(chunk)
+
+        # Generate every embedding before modifying the database.
+        embeddings_by_source = {
+            source: []
+            for source in current_sources
+        }
+
+        for chunk in chunks:
+            embedding = self.embedding_client.embed(chunk.text)
+            embeddings_by_source[chunk.source].append(embedding)
+
+        # Synchronize all documents currently in the directory.
+        for source in sorted(current_sources):
+            self.vector_store.sync_document(
+                source,
+                chunks_by_source[source],
+                embeddings_by_source[source],
+            )
+
+        # Remove documents that no longer exist in the directory.
+        existing_sources = set(self.vector_store.list_sources())
+        deleted_sources = existing_sources - current_sources
+
+        for source in sorted(deleted_sources):
+            self.vector_store.sync_document(
+                source,
+                [],
+                [],
+            )
 
         return len(chunks)
 
@@ -128,7 +184,6 @@ class RAGPipeline:
 
             if len(reference) > remaining:
                 continue
-                #break
 
             context_parts.append(reference)
             included_chunks.append(chunk)
