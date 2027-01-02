@@ -1,0 +1,35 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# Virtual environments
+.venv/
+venv/
+
+# Testing
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Secrets
+.env
+.env.*
+!.env.example
+
+# IDE
+.vscode/
+.idea/
+
+# Local databases and database backups
+*.db
+*.sqlite
+*.sqlite3
+*.db-*
+*.bak
+
+# Temporary source backups
+*-bk
+
+# Local runtime data
+data/
