@@ -194,3 +194,238 @@ def test_add_chunks_rejects_incompatible_existing_dimensions(store):
             [DocumentChunk("Second", "test.md", 1)],
             [[1.0, 0.0, 0.0]],
         )
+
+
+
+
+
+def test_sync_document_removes_stale_chunks(store):
+    store.add_chunks(
+        [
+            DocumentChunk("Old chunk 0", "project.md", 0),
+            DocumentChunk("Old chunk 1", "project.md", 1),
+            DocumentChunk("Other document", "other.md", 0),
+        ],
+        [
+            [1.0, 0.0],
+            [0.9, 0.1],
+            [0.0, 1.0],
+        ],
+    )
+
+    store.sync_document(
+        "project.md",
+        [
+            DocumentChunk("Updated chunk", "project.md", 0),
+        ],
+        [[1.0, 0.0]],
+    )
+
+    results = store.search([1.0, 0.0], top_k=5)
+
+    project_results = [
+        item for item in results
+        if item.source == "project.md"
+    ]
+
+    assert len(project_results) == 1
+    assert project_results[0].text == "Updated chunk"
+
+
+def test_sync_document_preserves_other_documents(store):
+    store.add_chunks(
+        [
+            DocumentChunk("Project content", "project.md", 0),
+            DocumentChunk("Other content", "other.md", 0),
+        ],
+        [
+            [1.0, 0.0],
+            [0.0, 1.0],
+        ],
+    )
+
+    store.sync_document(
+        "project.md",
+        [DocumentChunk("New project content", "project.md", 0)],
+        [[1.0, 0.0]],
+    )
+
+    results = store.search([0.0, 1.0], top_k=5)
+
+    assert any(
+        item.source == "other.md"
+        for item in results
+    )
+
+
+def test_sync_document_can_remove_document(store):
+    store.add_chunks(
+        [DocumentChunk("Content", "project.md", 0)],
+        [[1.0, 0.0]],
+    )
+
+    store.sync_document("project.md", [], [])
+
+    results = store.search([1.0, 0.0], top_k=5)
+
+    assert not any(
+        item.source == "project.md"
+        for item in results
+    )
+
+
+def test_sync_document_rejects_wrong_source(store):
+    chunks = [
+        DocumentChunk("Content", "other.md", 0)
+    ]
+
+    with pytest.raises(ValueError, match="synchronized source"):
+        store.sync_document(
+            "project.md",
+            chunks,
+            [[1.0, 0.0]],
+        )
+
+
+def test_sync_document_rejects_duplicate_indices(store):
+    chunks = [
+        DocumentChunk("First", "project.md", 0),
+        DocumentChunk("Second", "project.md", 0),
+    ]
+
+    with pytest.raises(ValueError, match="unique"):
+        store.sync_document(
+            "project.md",
+            chunks,
+            [[1.0, 0.0], [0.0, 1.0]],
+        )
+
+
+def test_sync_document_rejects_embedding_dimension_mismatch(store):
+    store.add_chunks(
+        [DocumentChunk("Original", "project.md", 0)],
+        [[1.0, 0.0]],
+    )
+
+    with pytest.raises(ValueError, match="stored data"):
+        store.sync_document(
+            "project.md",
+            [DocumentChunk("Updated", "project.md", 0)],
+            [[1.0, 0.0, 0.0]],
+        )
+
+    results = store.search([1.0, 0.0], top_k=5)
+
+    assert results[0].text == "Original"
+
+
+def test_search_uses_deterministic_tie_breaking(store):
+    store.add_chunks(
+        [
+            DocumentChunk("Z content", "z.md", 0),
+            DocumentChunk("B content", "b.md", 1),
+            DocumentChunk("A content", "a.md", 0),
+        ],
+        [
+            [1.0, 0.0],
+            [1.0, 0.0],
+            [1.0, 0.0],
+        ],
+    )
+
+    results = store.search([1.0, 0.0], top_k=3)
+
+    assert [
+        (item.source, item.chunk_index)
+        for item in results
+    ] == [
+        ("a.md", 0),
+        ("b.md", 1),
+        ("z.md", 0),
+    ]
+
+
+def test_rejects_invalid_dimension_metadata(tmp_path):
+    db_path = tmp_path / "invalid_metadata.db"
+
+    connection = sqlite3.connect(db_path)
+
+    connection.execute("""
+        CREATE TABLE chunks (
+            id INTEGER PRIMARY KEY,
+            source TEXT NOT NULL,
+            chunk_index INTEGER NOT NULL,
+            text TEXT NOT NULL,
+            embedding TEXT NOT NULL,
+            UNIQUE(source, chunk_index)
+        )
+    """)
+
+    connection.execute("""
+        CREATE TABLE metadata (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL
+        )
+    """)
+
+    connection.execute(
+        "INSERT INTO metadata (key, value) VALUES (?, ?)",
+        ("embedding_dimensions", "invalid"),
+    )
+
+    connection.commit()
+    connection.close()
+
+    with pytest.raises(ValueError, match="dimension metadata"):
+        VectorStore(
+            db_path,
+            embedding_model="test-embedding-model",
+        )
+
+
+def test_rejects_missing_dimension_metadata(tmp_path):
+    db_path = tmp_path / "missing_dimension.db"
+
+    connection = sqlite3.connect(db_path)
+
+    connection.execute("""
+        CREATE TABLE chunks (
+            id INTEGER PRIMARY KEY,
+            source TEXT NOT NULL,
+            chunk_index INTEGER NOT NULL,
+            text TEXT NOT NULL,
+            embedding TEXT NOT NULL,
+            UNIQUE(source, chunk_index)
+        )
+    """)
+
+    connection.execute("""
+        CREATE TABLE metadata (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL
+        )
+    """)
+
+    connection.execute(
+        "INSERT INTO metadata (key, value) VALUES (?, ?)",
+        ("embedding_model", "test-embedding-model"),
+    )
+
+    connection.execute(
+        """
+        INSERT INTO chunks
+        (source, chunk_index, text, embedding)
+        VALUES (?, ?, ?, ?)
+        """,
+        ("test.md", 0, "Content", "[1.0, 0.0]"),
+    )
+
+    connection.commit()
+    connection.close()
+
+    with pytest.raises(ValueError, match="no dimension metadata"):
+        VectorStore(
+            db_path,
+            embedding_model="test-embedding-model",
+        )
+
