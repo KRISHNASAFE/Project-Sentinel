@@ -216,55 +216,55 @@ def test_ingest_embedding_failure_does_not_modify_database(
     vector_store.list_sources.assert_not_called()
 
 
-'''
-def test_ingest_directory_stores_embeddings(
-    mock_components,
-    monkeypatch,
-):
-    pipeline, vector_store, embedding_client, ollama_client = mock_components
+#'''
+#def test_ingest_directory_stores_embeddings(
+#    mock_components,
+#    monkeypatch,
+#):
+#    pipeline, vector_store, embedding_client, ollama_client = mock_components
 
-    chunks = [
-        DocumentChunk("Python security", "security.md", 0),
-        DocumentChunk("Kubernetes security", "k8s.md", 0),
-    ]
+#    chunks = [
+#        DocumentChunk("Python security", "security.md", 0),
+#        DocumentChunk("Kubernetes security", "k8s.md", 0),
+#    ]
 
-    monkeypatch.setattr(
-        "rag_pipeline.load_documents",
-        lambda directory, **kwargs:chunks,
-    )
+#    monkeypatch.setattr(
+#        "rag_pipeline.load_documents",
+#        lambda directory, **kwargs:chunks,
+#    )
 
-    embedding_client.embed.side_effect = [
-        [0.1, 0.2],
-        [0.3, 0.4],
-    ]
+#   embedding_client.embed.side_effect = [
+#        [0.1, 0.2],
+#        [0.3, 0.4],
+#    ]
 
-    count = pipeline.ingest_directory("knowledge")
+#    count = pipeline.ingest_directory("knowledge")
 
-    assert count == 2
-    assert embedding_client.embed.call_count == 2
+#    assert count == 2
+#    assert embedding_client.embed.call_count == 2
 
-    vector_store.add_chunks.assert_called_once_with(
-        chunks,
-        [[0.1, 0.2], [0.3, 0.4]],
-    )
+#    vector_store.add_chunks.assert_called_once_with(
+#        chunks,
+#        [[0.1, 0.2], [0.3, 0.4]],
+#    )
 
 
-def test_ingest_empty_directory_does_not_call_embeddings(
-    mock_components,
-    monkeypatch,
-):
-    pipeline, vector_store, embedding_client, ollama_client = mock_components
+#def test_ingest_empty_directory_does_not_call_embeddings(
+#    mock_components,
+#    monkeypatch,
+#):
+#    pipeline, vector_store, embedding_client, ollama_client = mock_components
 
-    monkeypatch.setattr(
-        "rag_pipeline.load_documents",
-        lambda directory, **kwargs: [],
-    )
+#    monkeypatch.setattr(
+#        "rag_pipeline.load_documents",
+#        lambda directory, **kwargs: [],
+#    )
 
-    assert pipeline.ingest_directory("knowledge") == 0
+#    assert pipeline.ingest_directory("knowledge") == 0
 
-    embedding_client.embed.assert_not_called()
-    vector_store.add_chunks.assert_not_called()
-'''
+#    embedding_client.embed.assert_not_called()
+#    vector_store.add_chunks.assert_not_called()
+#'''
 
 def test_ingest_directory_stores_embeddings(
     mock_components,
